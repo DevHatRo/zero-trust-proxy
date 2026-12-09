@@ -325,6 +325,18 @@ var sensitiveHeaders = map[string]bool{
 	"set-cookie": true, "x-api-key": true,
 }
 
+// redactRawHeaders returns a raw HTTP request or response head with the values
+// of sensitive headers replaced, for logging. What is sent is never changed.
+func redactRawHeaders(raw string) string {
+	lines := strings.Split(raw, "\r\n")
+	for i, line := range lines {
+		if key, _, ok := strings.Cut(line, ":"); ok && sensitiveHeaders[strings.ToLower(strings.TrimSpace(key))] {
+			lines[i] = key + ": [redacted]"
+		}
+	}
+	return strings.Join(lines, "\r\n")
+}
+
 // logHeaderValue is what a log line may show of a header's value.
 func logHeaderValue(key, value string) string {
 	if sensitiveHeaders[strings.ToLower(key)] {
@@ -1265,7 +1277,7 @@ func (a *Agent) handleWebSocketConnection(msg *common.Message, service *common.S
 	// Debug: Log the complete upgrade request being sent to backend
 	log.Debug("📤 Sending WebSocket upgrade request to backend:")
 	log.Debug("📄 --- Request Start ---")
-	log.Debug("%s", upgradeRequest)
+	log.Debug("%s", redactRawHeaders(upgradeRequest))
 	log.Debug("📄 --- Request End ---")
 
 	if _, err := backendConn.Write([]byte(upgradeRequest)); err != nil {
@@ -1289,7 +1301,7 @@ func (a *Agent) handleWebSocketConnection(msg *common.Message, service *common.S
 	// Debug: Log the complete response for troubleshooting
 	log.Debug("📥 Complete backend response:")
 	log.Debug("📄 --- Response Start ---")
-	log.Debug("%s", response)
+	log.Debug("%s", redactRawHeaders(response))
 	log.Debug("📄 --- Response End ---")
 
 	// Check if upgrade was successful (101 status)

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -73,5 +74,24 @@ func TestLogHeaderValue(t *testing.T) {
 		if got := logHeaderValue(tc.key, tc.value); got != tc.want {
 			t.Errorf("logHeaderValue(%q) = %q, want %q", tc.key, got, tc.want)
 		}
+	}
+}
+
+func TestRedactRawHeaders(t *testing.T) {
+	raw := "GET /ws HTTP/1.1\r\nHost: app.example.com\r\nAuthorization: Bearer secret\r\ncookie: session=abc\r\nUpgrade: websocket\r\n\r\n"
+	got := redactRawHeaders(raw)
+	for _, leaked := range []string{"secret", "session=abc"} {
+		if strings.Contains(got, leaked) {
+			t.Errorf("%q is still in the log line: %q", leaked, got)
+		}
+	}
+	for _, kept := range []string{"GET /ws HTTP/1.1", "Host: app.example.com", "Upgrade: websocket", "Authorization: [redacted]", "cookie: [redacted]"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q is missing from the log line: %q", kept, got)
+		}
+	}
+	resp := "HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: sid=xyz; Path=/\r\n\r\n"
+	if got := redactRawHeaders(resp); strings.Contains(got, "sid=xyz") || !strings.Contains(got, "101 Switching Protocols") {
+		t.Errorf("response: %q", got)
 	}
 }
