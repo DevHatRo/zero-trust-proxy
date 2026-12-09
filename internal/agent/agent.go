@@ -290,6 +290,59 @@ type Agent struct {
 	// Active TCP tunnel connections keyed by msgID.
 	tcpConns map[string]net.Conn
 	tcpMu    sync.Mutex
+	// backendTransport is the one connection pool for requests to backends.
+	// A transport per request leaves one idle connection open for each of
+	// them, for ever, until the host has no source port left for the backend.
+	backendTransport *http.Transport
+}
+
+// newBackendTransport is the connection pool an agent forwards through. Idle
+// connections are reused and closed after a while. Backends are internal, so
+// their certificates are not verified (the agent is the TLS termination point).
+func newBackendTransport() *http.Transport {
+	return &http.Transport{
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- intentional: backends are internal (private-CA/self-signed); the agent is the external TLS termination point
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+// backendClient returns a client for one forwarded request. It has no total
+// timeout (activity decides) and does not follow redirects: the client must
+// see the 3xx and its Location, not the page it leads to.
+func (a *Agent) backendClient() *http.Client {
+	return &http.Client{
+		Transport: a.backendTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// sensitiveHeaders are never written to a log with their value.
+var sensitiveHeaders = map[string]bool{
+	"authorization": true, "proxy-authorization": true, "cookie": true,
+	"set-cookie": true, "x-api-key": true,
+}
+
+// redactRawHeaders returns a raw HTTP request or response head with the values
+// of sensitive headers replaced, for logging. What is sent is never changed.
+func redactRawHeaders(raw string) string {
+	lines := strings.Split(raw, "\r\n")
+	for i, line := range lines {
+		if key, _, ok := strings.Cut(line, ":"); ok && sensitiveHeaders[strings.ToLower(strings.TrimSpace(key))] {
+			lines[i] = key + ": [redacted]"
+		}
+	}
+	return strings.Join(lines, "\r\n")
+}
+
+// logHeaderValue is what a log line may show of a header's value.
+func logHeaderValue(key, value string) string {
+	if sensitiveHeaders[strings.ToLower(key)] {
+		return "[redacted]"
+	}
+	return value
 }
 
 // NewAgent creates a new agent instance
@@ -311,6 +364,7 @@ func NewAgent(id, serverAddress string, tlsConfig *tls.Config, validator types.S
 		uploadChans:         make(map[string]chan *common.Message),
 		tcpConns:            make(map[string]net.Conn),
 		stopCh:              make(chan struct{}),
+		backendTransport:    newBackendTransport(),
 	}
 }
 
@@ -343,6 +397,7 @@ func NewAgentWithConfig(config *AgentConfig, tlsConfig *tls.Config, validator ty
 		uploadChans:         make(map[string]chan *common.Message),
 		tcpConns:            make(map[string]net.Conn),
 		stopCh:              make(chan struct{}),
+		backendTransport:    newBackendTransport(),
 	}
 
 	// Apply logging configuration from config
@@ -748,7 +803,7 @@ func (a *Agent) handleHTTPRequest(msg *common.Message) {
 		log.Debug("🔍 Headers received from client for WebSocket upgrade:")
 		for key, values := range msg.HTTP.Headers {
 			for _, value := range values {
-				log.Debug("  📋 %s: %s", key, value)
+				log.Debug("  📋 %s: %s", key, logHeaderValue(key, value))
 			}
 		}
 
@@ -860,7 +915,9 @@ func (a *Agent) handleHTTPRequest(msg *common.Message) {
 	// Debug: Show all headers being sent to backend
 	log.Debug("📋 Headers being sent to backend:")
 	for key, values := range req.Header {
-		log.Debug("  📎 %s: %v", key, values)
+		for _, value := range values {
+			log.Debug("  📎 %s: %s", key, logHeaderValue(key, value))
+		}
 	}
 
 	// Determine if this might be a streaming operation based on request characteristics
@@ -868,32 +925,9 @@ func (a *Agent) handleHTTPRequest(msg *common.Message) {
 	rangeHeader := req.Header.Get("Range")
 	mightBeStream := rangeHeader != ""
 
-	// Create HTTP client with activity-based timeout (no total timeout limit)
-	var client *http.Client
-
-	// Check if this is an HTTPS request to determine if we need custom TLS config
-	isHTTPS := strings.HasPrefix(url, "https://")
-
-	// Create transport with optional TLS certificate verification skipping
-	transport := &http.Transport{}
-	if isHTTPS {
-		// For HTTPS requests, create custom TLS config
-		tlsConfig := &tls.Config{
-			InsecureSkipVerify: true, // #nosec G402 -- intentional: backends are internal (private-CA/self-signed); the agent is the external TLS termination point
-		}
-		transport.TLSClientConfig = tlsConfig
-		log.Debug("🔒 HTTPS request detected - configured to skip certificate verification for internal service")
-	}
-
-	// Always use unlimited timeout and let the actual response characteristics decide streaming.
-	// Do not follow backend redirects: the client must see 3xx and Location, not the resolved page.
-	client = &http.Client{
-		Timeout:   0, // No timeout - handled dynamically by activity detection
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	// No total timeout (handled by activity detection), no redirects followed,
+	// connections pooled across requests.
+	client := a.backendClient()
 
 	if mightBeStream {
 		log.Debug("📡 Range request detected - likely large file transfer")
@@ -1093,17 +1127,7 @@ func (a *Agent) handleUploadStart(msg *common.Message, uploadCh chan *common.Mes
 		return
 	}
 
-	transport := &http.Transport{}
-	if strings.HasPrefix(backendURL, "https://") {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- intentional: internal backends, agent is the TLS termination point
-	}
-	client := &http.Client{
-		Timeout:   0,
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := a.backendClient()
 
 	log.Info("📤 Forwarding streamed upload id=%s host=%s url=%s size=%d",
 		msg.ID, host, backendURL, msg.HTTP.TotalSize)
@@ -1253,7 +1277,7 @@ func (a *Agent) handleWebSocketConnection(msg *common.Message, service *common.S
 	// Debug: Log the complete upgrade request being sent to backend
 	log.Debug("📤 Sending WebSocket upgrade request to backend:")
 	log.Debug("📄 --- Request Start ---")
-	log.Debug("%s", upgradeRequest)
+	log.Debug("%s", redactRawHeaders(upgradeRequest))
 	log.Debug("📄 --- Request End ---")
 
 	if _, err := backendConn.Write([]byte(upgradeRequest)); err != nil {
@@ -1277,7 +1301,7 @@ func (a *Agent) handleWebSocketConnection(msg *common.Message, service *common.S
 	// Debug: Log the complete response for troubleshooting
 	log.Debug("📥 Complete backend response:")
 	log.Debug("📄 --- Response Start ---")
-	log.Debug("%s", response)
+	log.Debug("%s", redactRawHeaders(response))
 	log.Debug("📄 --- Response End ---")
 
 	// Check if upgrade was successful (101 status)
@@ -1503,9 +1527,9 @@ func (a *Agent) buildWebSocketUpgradeRequest(msg *common.Message) string {
 				log.Debug("🔧 Found Sec-WebSocket-Version header: %s", value)
 			case "authorization":
 				hasAuthorization = true
-				log.Debug("🔑 Authorization header included in WebSocket upgrade: %s", value[:min(len(value), 30)]+"...")
+				log.Debug("🔑 Authorization header included in WebSocket upgrade")
 			case "cookie":
-				log.Debug("🍪 Cookie header found: %s", value[:min(len(value), 50)]+"...")
+				log.Debug("🍪 Cookie header found")
 			}
 		}
 	}
@@ -2053,6 +2077,7 @@ func (a *Agent) Stop() {
 	default:
 		close(a.stopCh)
 	}
+	a.backendTransport.CloseIdleConnections()
 }
 
 // checkUpstreamHealth performs a single health check
