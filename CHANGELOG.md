@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.4](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.3...v3.7.4) (2026-12-23)
+
+
+### CI/CD
+
+* **deps:** bump golang.org/x/crypto from 0.59.0 to 0.60.0 in the gomod-minor-patch group ([#65](https://github.com/DevHatRo/zero-trust-proxy/issues/65)) ([c464e08](https://github.com/DevHatRo/zero-trust-proxy/commit/c464e0825ce93f3bf14cb75908fd94b4ad427206))
+
 ## [3.7.3](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.2...v3.7.3) (2026-12-09)
 
 
