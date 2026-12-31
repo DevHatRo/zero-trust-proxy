@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.5](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.4...v3.7.5) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump golang.org/x/net to v0.64.0 ([56af342](https://github.com/DevHatRo/zero-trust-proxy/commit/56af342dd769cff91297657bb2515c5c72fd9284))
+
 ## [3.7.4](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.3...v3.7.4) (2026-12-23)
 
 
