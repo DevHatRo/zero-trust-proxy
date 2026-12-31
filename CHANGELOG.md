@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.7.7](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.6...v3.7.7) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump Go toolchain to 1.27.5 ([96c277a](https://github.com/DevHatRo/zero-trust-proxy/commit/96c277ab45bb765f83a0cd526d425b32ac3d7613))
+
+
+### CI/CD
+
+* **deps:** bump the gomod-minor-patch group across 1 directory with 2 updates ([#67](https://github.com/DevHatRo/zero-trust-proxy/issues/67)) ([99a97ee](https://github.com/DevHatRo/zero-trust-proxy/commit/99a97ee215c1b057b38b1a1d2bad451349045d14))
+
 ## [3.7.6](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.5...v3.7.6) (2026-12-31)
 
 
