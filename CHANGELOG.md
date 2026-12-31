@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.6](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.5...v3.7.6) (2026-12-31)
+
+
+### Miscellaneous
+
+* remove dependabot ([bfee6c2](https://github.com/DevHatRo/zero-trust-proxy/commit/bfee6c2a80a326fe1953104bf92b9615b4063d06))
+
 ## [3.7.5](https://github.com/DevHatRo/zero-trust-proxy/compare/v3.7.4...v3.7.5) (2026-12-31)
 
 
